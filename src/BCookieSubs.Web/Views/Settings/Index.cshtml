@@ -85,6 +85,10 @@
                     <label for="clearLogsOlderThanDays">Delete logs older than <span class="hint">(days)</span> <i class="fa-solid fa-circle-info setting-info" data-tip="Logs older than this number of days are deleted when auto-clear is active."></i></label>
                     <input type="number" id="clearLogsOlderThanDays" name="clearLogsOlderThanDays" value="@cfg.ClearLogsOlderThanDays" min="1" required>
                 </div>
+                <div class="field">
+                    <label for="autoHideCompletedDays">Auto-hide completed translations after <span class="hint">(days, 0 = off)</span> <i class="fa-solid fa-circle-info setting-info" data-tip="Completed subtitles are hidden from the translation queue once they have been finished for this many days. They stay visible on the Translated page."></i></label>
+                    <input type="number" id="autoHideCompletedDays" name="autoHideCompletedDays" value="@cfg.AutoHideCompletedDays" min="0" max="3650" required>
+                </div>
                 <button type="submit" class="btn btn-primary cfg-save-btn">Save Configuration</button>
             </form>
         </div>

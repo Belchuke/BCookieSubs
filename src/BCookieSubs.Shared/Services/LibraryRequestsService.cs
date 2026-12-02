@@ -12,7 +12,7 @@ namespace BCookieSubs.Shared.Services;
 public record RequestGroupItemDto(
     long ItemId, int? Season, int? Episode, string FileName, string LibraryPathName, long LibraryPathId,
     long? SubtitleId, List<long> MissingTargetLangIds, bool HasActiveJobs, string? WhisperStatus,
-    bool IsVideo, bool HasSrt, List<long> TranslatedTargetLangIds,
+    bool IsVideo, bool HasSrt, List<long> TranslatedTargetLangIds, List<long> ExternalTargetLangIds,
     string? Title = null, bool? HasEmbedded = null, bool SubtitleDeleted = false);
 
 public record RequestGroupDto(
@@ -226,7 +226,8 @@ public class LibraryRequestsService(
 
         var enriched = await pathsService.EnrichItemsAsync(
             await items.GetByLibraryPathIdsAsync(libraryPathsList.Select(p => p.Id).ToList(), ct), ct);
-        var (whisperByItem, translatedByItem) = await LoadBatchedMapsAsync(enriched.Values.Select(i => i.Id).ToList(), ct);
+        var (whisperByItem, translatedByItem, externalByItem) =
+            await LoadBatchedMapsAsync(enriched.Values.Select(i => i.Id).ToList(), ct);
 
         var groupsMap = new Dictionary<string, RequestGroupDto>();
 
@@ -261,7 +262,7 @@ public class LibraryRequestsService(
         foreach (var item in enriched.Values)
         {
             if (!IsMatched(item)) continue;
-            var gi = ItemToGroupItem(item, whisperByItem, userTargetLangIds, type, translatedByItem);
+            var gi = ItemToGroupItem(item, whisperByItem, userTargetLangIds, type, translatedByItem, externalByItem);
             if (gi == null) continue;
 
             var g = EnsureGroup(item);
@@ -316,13 +317,14 @@ public class LibraryRequestsService(
 
         var enriched = await pathsService.EnrichItemsAsync(
             await items.GetByLibraryPathIdsAsync(paths.Select(p => p.Id).ToList(), ct), ct);
-        var (whisperByItem, translatedByItem) = await LoadBatchedMapsAsync(enriched.Values.Select(i => i.Id).ToList(), ct);
+        var (whisperByItem, translatedByItem, externalByItem) =
+            await LoadBatchedMapsAsync(enriched.Values.Select(i => i.Id).ToList(), ct);
 
         var groups = new List<RequestGroupDto>();
         foreach (var item in enriched.Values)
         {
             if (IsMatched(item)) continue;
-            var gi = ItemToGroupItem(item, whisperByItem, userTargetLangIds, null, translatedByItem);
+            var gi = ItemToGroupItem(item, whisperByItem, userTargetLangIds, null, translatedByItem, externalByItem);
             if (gi == null) continue;
             groups.Add(new RequestGroupDto(
                 $"unmatched-{item.Id}", Path.GetFileName(item.Path), null, null, null, "unmatched",
@@ -334,15 +336,23 @@ public class LibraryRequestsService(
 
     // Whisper status is keyed by the item's own id — episodes share a media
     // item, but a whisper subtitle belongs to one episode only.
-    private async Task<(Dictionary<long, string?> WhisperByItem, Dictionary<long, List<long>> TranslatedByItem)>
+    private async Task<(Dictionary<long, string?> WhisperByItem,
+        Dictionary<long, List<long>> TranslatedByItem,
+        Dictionary<long, List<long>> ExternalByItem)>
         LoadBatchedMapsAsync(List<long> itemIds, CancellationToken ct)
     {
         var whisperStates = await subtitles.GetWhisperStateByItemIdsAsync(itemIds, ct);
         var translatedRows = await translatedItems.GetByItemIdsAsync(itemIds, ct);
         var translatedByItem = translatedRows
+            .Where(t => t.Kind == TranslatedSubtitleKind.Ours)
             .GroupBy(t => t.LibraryPathItemId)
             .ToDictionary(g => g.Key, g => g.Select(t => t.LanguageId).ToList());
-        return (whisperStates.ToDictionary(kv => kv.Key, kv => WhisperStatusString(kv.Value)), translatedByItem);
+        var externalByItem = translatedRows
+            .Where(t => t.Kind == TranslatedSubtitleKind.External)
+            .GroupBy(t => t.LibraryPathItemId)
+            .ToDictionary(g => g.Key, g => g.Select(t => t.LanguageId).ToList());
+        return (whisperStates.ToDictionary(kv => kv.Key, kv => WhisperStatusString(kv.Value)),
+            translatedByItem, externalByItem);
     }
 
     // whisperTranscriptionStatus strings (also the i18n keys).
@@ -363,7 +373,8 @@ public class LibraryRequestsService(
         Dictionary<long, string?> whisperByItem,
         List<long> userTargetLangIds,
         string? type,
-        Dictionary<long, List<long>> translatedByItem)
+        Dictionary<long, List<long>> translatedByItem,
+        Dictionary<long, List<long>> externalByItem)
     {
         if (item.Blacklist != null) return null;
 
@@ -371,10 +382,14 @@ public class LibraryRequestsService(
         var translatedTargetLangIds = OrderTranslatedLangs(
             (translatedByItem.GetValueOrDefault(item.Id) ?? []).Where(userTargetLangIds.Contains).ToList(),
             userTargetLangIds);
+        // External files count regardless of the user's target languages —
+        // the point is "does this item have a translation at all".
+        var externalTargetLangIds = externalByItem.GetValueOrDefault(item.Id)?.ToList() ?? [];
 
         if (item.Status is "not_started" or "no_srts_found")
         {
-            return MakeGroupItem(item, null, userTargetLangIds, false, whisperStatus, translatedTargetLangIds);
+            return MakeGroupItem(item, null, userTargetLangIds, false, whisperStatus,
+                translatedTargetLangIds, externalTargetLangIds);
         }
 
         if (item.SubtitleInfo is { Deleted: false })
@@ -394,12 +409,13 @@ public class LibraryRequestsService(
             if (missingTargetLangIds.Count == 0 && !hasActiveJobs && !keepForSeries && !keepForTranslated) return null;
 
             return MakeGroupItem(item, item.SubtitleInfo.SubtitleId, missingTargetLangIds,
-                hasActiveJobs, whisperStatus, translatedTargetLangIds);
+                hasActiveJobs, whisperStatus, translatedTargetLangIds, externalTargetLangIds);
         }
 
         if (item.SubtitleInfo is { Deleted: true })
         {
-            var groupItem = MakeGroupItem(item, null, userTargetLangIds, false, whisperStatus, translatedTargetLangIds);
+            var groupItem = MakeGroupItem(item, null, userTargetLangIds, false, whisperStatus,
+                translatedTargetLangIds, externalTargetLangIds);
             return groupItem with { SubtitleDeleted = true };
         }
 
@@ -411,9 +427,9 @@ public class LibraryRequestsService(
 
     private static RequestGroupItemDto MakeGroupItem(
         LibraryItemDto item, long? subtitleId, List<long> missingTargetLangIds, bool hasActiveJobs,
-        string? whisperStatus, List<long> translatedTargetLangIds) => new(
+        string? whisperStatus, List<long> translatedTargetLangIds, List<long> externalTargetLangIds) => new(
         item.Id, item.Season, item.Episode, Path.GetFileName(item.Path), "", item.LibraryPathId,
         subtitleId, missingTargetLangIds, hasActiveJobs, whisperStatus,
         LibraryNameParser.VideoExtensions.Contains(Path.GetExtension(item.Path).ToLowerInvariant()),
-        item.Status != "no_srts_found", translatedTargetLangIds);
+        item.Status != "no_srts_found", translatedTargetLangIds, externalTargetLangIds);
 }

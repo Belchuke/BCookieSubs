@@ -39,6 +39,9 @@ public class ApplicationConfig
     public bool LogRetentionEnabled { get; set; }
     public int LogRetentionDays { get; set; } = 30;
 
+    // 0 disables the sweep.
+    public int AutoHideCompletedDays { get; set; } = 14;
+
     public bool SetupCompleted { get; set; }
 
     public DateTime CreatedAt { get; set; }

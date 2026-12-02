@@ -523,7 +523,7 @@ public class TranslationRunnerService(
         }
 
         await LogAsync(db, LogLevelKind.Info, "chunkCompleted", "chunk", chunk.Id,
-            $"Chunk {chunk.ChunkIndex + 1} completed for {mediaName}{(mediaType == "series" ? $" S{job.Season}E{job.Episode}" : "")}",
+            $"Chunk {chunk.ChunkIndex + 1} completed for {mediaName}{(mediaType == "series" ? $" S{job.Season}E{job.Episode}" : "")} ({targetLang.Name})",
             new { chunkIndex = chunk.ChunkIndex, jobId = job.Id, judgeReason = winner.JudgeReason }, ct);
 
         if (IsPaused) return;

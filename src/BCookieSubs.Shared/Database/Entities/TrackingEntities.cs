@@ -1,3 +1,5 @@
+using BCookieSubs.Shared.Database.Enums;
+
 namespace BCookieSubs.Shared.Database.Entities;
 
 public class ExportedSubtitleFile
@@ -18,7 +20,7 @@ public class ExportedSubtitleFile
     public DateTime UpdatedAt { get; set; }
 }
 
-/// <summary>Tracks that a library item already has a BCookieSubs-translated file on disk, per language.</summary>
+/// <summary>Tracks that a library item has a translated subtitle file on disk, per language.</summary>
 public class TranslatedLibraryItem
 {
     public long Id { get; set; }
@@ -31,6 +33,8 @@ public class TranslatedLibraryItem
 
     public string DetectedAtPath { get; set; } = "";
     public long? FileMtimeMs { get; set; }
+
+    public TranslatedSubtitleKind Kind { get; set; } = TranslatedSubtitleKind.Ours;
 
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

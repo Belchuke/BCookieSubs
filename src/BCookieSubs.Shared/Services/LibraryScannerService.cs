@@ -590,9 +590,10 @@ public partial class LibraryScannerService(
 
     // ── bcookietranslated reconcile ─────────────────────────────────────────
 
-    // BCookieSubs-translated files next to a video carry CREDIT_TEXT and a
-    // <video>.<lang>.<ext> name; the rows drive translated badges. Runs every
-    // scan so deleted files drop their rows; mtime caching avoids re-reads.
+    // Language-suffixed subtitle files next to a video (<video>.<lang>.<ext>)
+    // become translated rows: credit-bearing files are Kind=Ours, others
+    // Kind=External. Rows drive the translated badges. Runs every scan so
+    // deleted files drop their rows; mtime caching avoids re-reads.
     private async Task ReconcileBcookieTranslatedForItemAsync(
         long itemId, string videoFile, string? srcIso, string? srcIso2b, ILibraryFileSystem fs, CancellationToken ct)
     {
@@ -643,26 +644,30 @@ public partial class LibraryScannerService(
                     LanguageId = cachedMatch.LanguageId,
                     DetectedAtPath = f,
                     FileMtimeMs = mtime,
+                    Kind = cachedMatch.Kind,
                 });
                 continue;
             }
 
+            var kind = TranslatedSubtitleKind.External;
             try
             {
                 var text = await fs.ReadTextAsync(f, ct);
-                if (text.Contains(CreditText))
-                {
-                    desired.Add(new TranslatedLibraryItem
-                    {
-                        LanguageId = lang.Id,
-                        DetectedAtPath = f,
-                        FileMtimeMs = mtime,
-                    });
-                }
+                kind = text.Contains(CreditText)
+                    ? TranslatedSubtitleKind.Ours
+                    : TranslatedSubtitleKind.External;
             }
             catch (Exception ex) when (ex is IOException or LibraryConnectionException)
             {
             }
+
+            desired.Add(new TranslatedLibraryItem
+            {
+                LanguageId = lang.Id,
+                DetectedAtPath = f,
+                FileMtimeMs = mtime,
+                Kind = kind,
+            });
         }
         await translatedItems.ReplaceForItemAsync(itemId, desired, ct);
     }

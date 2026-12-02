@@ -258,16 +258,19 @@
     return html
   }
 
-  function translatedLangBadgesHtml(langIds) {
+  function translatedLangBadgesHtml(langIds, external) {
     if (!langIds || !langIds.length) return ""
     var html = ""
     for (var i = 0; i < langIds.length; i++) {
       var lang = langById(langIds[i])
       if (!lang) continue
+      var cls = external ? "badge badge-neutral lrx-badge-sm" : "badge badge-success lrx-badge-sm"
+      var title = external ? lang.name + " — external subtitle file" : lang.name
       html +=
-        '<span class="badge badge-success lrx-badge-sm"' +
-        ' title="' +
-        escAttr(lang.name) +
+        '<span class="' +
+        cls +
+        '" title="' +
+        escAttr(title) +
         '">' +
         (lang.flagCode ? '<span class="fi fi-' + escAttr(lang.flagCode) + '"></span> ' : "") +
         escHtml(lang.iso639) +
@@ -276,18 +279,26 @@
     return html
   }
 
+  // Ours and external translations merged for the card-level flag row;
+  // a language present as both keeps the "ours" badge.
   function translatedLangsUnion(items) {
-    var seen = {}
-    var out = []
+    var ours = {}
+    var external = {}
     ;(items || []).forEach(function (it) {
       ;(it.translatedTargetLangIds || []).forEach(function (id) {
-        if (!seen[id]) {
-          seen[id] = true
-          out.push(id)
-        }
+        ours[id] = true
+      })
+      ;(it.externalTargetLangIds || []).forEach(function (id) {
+        external[id] = true
       })
     })
-    return out
+    var outOurs = Object.keys(ours).map(Number)
+    var outExternal = Object.keys(external)
+      .filter(function (id) {
+        return !ours[id]
+      })
+      .map(Number)
+    return { ours: outOurs, external: outExternal }
   }
 
   function whisperBadgeHtml(item) {
@@ -356,14 +367,21 @@
       return i.isVideo
     })[0] || null
     var canWhisper = !!PERMS.canCreateSubtitlesWithWhisper && !!whisper
-    if (translatedLangs.length > 0 || group.fullyTranslated || srt.length > 0 || canWhisper) {
+    if (
+      translatedLangs.ours.length > 0 ||
+      translatedLangs.external.length > 0 ||
+      group.fullyTranslated ||
+      srt.length > 0 ||
+      canWhisper
+    ) {
       html += '<div class="lr-card-actions-col">'
       html += '<div class="lr-lang-badges lr-movie-translated">'
       if (group.fullyTranslated) {
         html +=
           '<span class="badge badge-success"><i class="fa-solid fa-check"></i> Fully translated</span>'
       }
-      html += translatedLangBadgesHtml(translatedLangs)
+      html += translatedLangBadgesHtml(translatedLangs.ours)
+      html += translatedLangBadgesHtml(translatedLangs.external, true)
       html += "</div>"
       if (canWhisper) {
         html +=
@@ -540,9 +558,13 @@
       html += missingLangsHtml(it)
     }
     html += '<span class="lr-episode-sources"></span>'
-    if (it.translatedTargetLangIds && it.translatedTargetLangIds.length > 0) {
+    if (
+      (it.translatedTargetLangIds && it.translatedTargetLangIds.length > 0) ||
+      (it.externalTargetLangIds && it.externalTargetLangIds.length > 0)
+    ) {
       html += '<div class="lr-lang-badges lr-episode-lang-badges">'
       html += translatedLangBadgesHtml(it.translatedTargetLangIds)
+      html += translatedLangBadgesHtml(it.externalTargetLangIds, true)
       html += "</div>"
     }
     html += '<span class="lr-whisper-row lr-card-actions">'
@@ -794,9 +816,6 @@
   }
 
   function translateItem(itemId, sourceChoice) {
-    if (sourceChoice && sourceChoice.language && isTargetLangIso(sourceChoice.language)) {
-      return Promise.resolve({ success: false, msg: "Source language is one of your target languages", skipped: true })
-    }
     var body =
       "__RequestVerificationToken=" + encodeURIComponent(csrfToken())
     if (sourceChoice) {
@@ -1074,31 +1093,28 @@
 
       html += '<button type="button" class="btn btn-primary lr-source-use">Translate</button>'
 
-      var skipSource = isTargetLangIso(srcLang)
-      if (skipSource) {
-        html += '<span class="text-dim lr-source-note">Already a target language</span>'
+      var isTargetLang = isTargetLangIso(srcLang)
+      if (isTargetLang) {
+        html +=
+          '<span class="text-dim lr-source-note">Already a target language — its job will be skipped, ' +
+          "jobs for your other target languages are still queued</span>"
       }
       row.innerHTML = html
 
       var useBtn = row.querySelector(".lr-source-use")
-      if (skipSource) {
-        useBtn.disabled = true
-        useBtn.classList.add("lr-source-disabled-btn")
-      } else {
-        useBtn.addEventListener("click", function () {
-          var choice = lrChoiceFromRow(row)
-          setSourceUseButtonLoading(useBtn)
-          translateItem(entry.itemId, choice)
-            .then(function (resp) {
-              closeModal("subtitle-source-modal")
-              onTranslateResponse(btn, resp)
-            })
-            .catch(function () {
-              restoreSourceUseButton(useBtn)
-              showToast("Request failed", "error")
-            })
-        })
-      }
+      useBtn.addEventListener("click", function () {
+        var choice = lrChoiceFromRow(row)
+        setSourceUseButtonLoading(useBtn)
+        translateItem(entry.itemId, choice)
+          .then(function (resp) {
+            closeModal("subtitle-source-modal")
+            onTranslateResponse(btn, resp)
+          })
+          .catch(function () {
+            restoreSourceUseButton(useBtn)
+            showToast("Request failed", "error")
+          })
+      })
 
       list.appendChild(row)
     })

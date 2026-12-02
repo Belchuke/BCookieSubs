@@ -75,3 +75,12 @@ public enum SubtitleChunkCandidateStatus
     Failed,
     ValidationFailed
 }
+
+// Provenance of a library item's on-disk translated subtitle file.
+public enum TranslatedSubtitleKind
+{
+    // Exported by BCookieSubs (credit line present).
+    Ours,
+    // Any other language-suffixed subtitle file found next to the video.
+    External
+}

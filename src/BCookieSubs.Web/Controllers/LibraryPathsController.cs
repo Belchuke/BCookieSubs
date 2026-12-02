@@ -249,21 +249,6 @@ public class LibraryPathsController(
     {
         var userId = await CurrentUserIdAsync();
 
-        var srcIso = (input.SourceLanguage ?? "").Trim().ToLowerInvariant();
-        if (srcIso.Length > 0)
-        {
-            var targetIso = (await languages.GetUserTranslationLanguagesAsync(userId))
-                .Select(t => t.Language?.Iso639?.ToLowerInvariant())
-                .Where(s => !string.IsNullOrEmpty(s))
-                .ToHashSet();
-            if (targetIso.Contains(srcIso))
-            {
-                const string msg = "Source language is one of your target languages";
-                if (IsJsonRequest()) return Json(new { success = false, msg, skipped = true });
-                return ToastError(msg);
-            }
-        }
-
         var sourceOverride = BuildSourceOverride(input);
         if (sourceOverride is { ImageBased: true })
         {

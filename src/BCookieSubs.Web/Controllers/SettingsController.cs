@@ -12,6 +12,7 @@ public class GeneralConfigInput
     public string? MaxRetriesPerChunk { get; set; }
     public string? SessionTimeoutMinutes { get; set; }
     public string? ClearLogsOlderThanDays { get; set; }
+    public string? AutoHideCompletedDays { get; set; }
     public string? FinishSingleSubtitleFirst { get; set; }
     public string? NameDetectionActive { get; set; }
     public string? ShowPosters { get; set; }
@@ -141,6 +142,7 @@ public class SettingsController(
             input.ShowPosters == "1", input.TheMovieDbActive == "1", input.ScheduleConfigured == "1",
             input.ScanLibraryPaths == "1", input.DeleteNotCancel == "1",
             input.ClearLogs == "1", ParseIntOr(input.ClearLogsOlderThanDays, 30),
+            ParseIntOr(input.AutoHideCompletedDays, 14),
             input.RootLibraryPath, updateRootLibraryPath: input.RootLibraryPath != null);
         if (error is not null)
         {

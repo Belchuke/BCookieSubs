@@ -30,7 +30,7 @@ public class ConfigService(
         int chunkSize, int maxRetries, int sessionTimeoutMinutes, bool finishSingleFirst,
         bool nameDetectionActive, bool showPosters, bool tmdbActive, bool scheduleConfigured,
         bool scanLibraryPaths, bool deleteNotCancel, bool clearLogs, int clearLogsOlderThanDays,
-        string? rootLibraryPath, bool updateRootLibraryPath, CancellationToken ct = default)
+        int autoHideCompletedDays, string? rootLibraryPath, bool updateRootLibraryPath, CancellationToken ct = default)
     {
         if (chunkSize is < 1 or > 200)
         {
@@ -50,6 +50,11 @@ public class ConfigService(
         if (clearLogsOlderThanDays is < 1 or > 3650)
         {
             return "Log retention days must be between 1 and 3650";
+        }
+
+        if (autoHideCompletedDays is < 0 or > 3650)
+        {
+            return "Auto-hide completed days must be between 0 and 3650";
         }
 
         var config = await configs.GetAsync(ct);
@@ -76,6 +81,7 @@ public class ConfigService(
         if (config.DeleteNotCancel != deleteNotCancel) config.DeleteNotCancel = deleteNotCancel;
         if (config.ClearLogs != clearLogs) config.ClearLogs = clearLogs;
         if (config.ClearLogsOlderThanDays != clearLogsOlderThanDays) config.ClearLogsOlderThanDays = clearLogsOlderThanDays;
+        if (config.AutoHideCompletedDays != autoHideCompletedDays) config.AutoHideCompletedDays = autoHideCompletedDays;
         if (updateRootLibraryPath)
         {
             var root = string.IsNullOrWhiteSpace(rootLibraryPath) ? null : rootLibraryPath.Trim();

@@ -253,6 +253,19 @@ public class SubtitleRepository(BCookieSubsDbContext db)
             queued + running + completed + failed + cancelled + paused);
     }
 
+    // Finished-for-longer-than-`days` completed subtitles drop out of the
+    // translation queue; the Translated page keeps them (job-based filters).
+    public Task<int> HideStaleCompletedAsync(int days, CancellationToken ct = default)
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-days);
+        return db.Subtitles
+            .Where(s => s.Status == SubtitleStatus.Completed && s.DeletedAt == null &&
+                        !s.Hide && s.FinishedAt != null && s.FinishedAt < cutoff)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Hide, true)
+                .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
+    }
+
     private static readonly System.Linq.Expressions.Expression<Func<Subtitle, DashboardSubtitleSourceRow>> DashboardSubtitleProjection = s => new(
         s.Id, s.UserId, s.SourceLanguageId, s.MediaItemId, s.LibraryPathItemId,
         s.Name, s.OriginalFileName, s.Priority, s.WhisperPriority,

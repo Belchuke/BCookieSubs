@@ -32,6 +32,9 @@ public class SubtitleTaskService(
         if (sourceLang == null) return new SubtitleTaskResult(false, "Source language not found");
         targetLangIds = ExcludeSourceLanguage(targetLangIds, sourceLangId);
         var orderedLangs = await OrderLangsByConfigAsync(targetLangIds, ct);
+        if (orderedLangs.Count == 0)
+            return new SubtitleTaskResult(false,
+                "No target languages left to translate — the selected source language already covers them");
 
         var sourceFormat = SubtitleFormatDetector.DetectSubtitleFormat(srtFileName, rawContent);
         var rows = SubtitleAdapter.ParseSubtitleRows(rawContent, sourceFormat);

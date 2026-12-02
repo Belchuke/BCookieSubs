@@ -403,6 +403,12 @@ public partial class LibraryMatchingService(
 
             var searchType = forcedType ?? detection.Type;
             var (items, _) = await tmdb.SearchAsync(detection.Name ?? "", searchType, detection.Year, ct);
+            if (items.Count == 0 && detection.Year is { } hintYear)
+            {
+                // Release/folder years are often wrong; retry without the year
+                // so a bad hint doesn't nuke the search entirely.
+                (items, _) = await tmdb.SearchAsync(detection.Name ?? "", searchType, null, ct);
+            }
             if (items.Count > 0)
             {
                 detection = detection with { TheMovieDbRequestResult = items };

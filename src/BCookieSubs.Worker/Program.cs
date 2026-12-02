@@ -42,6 +42,7 @@ builder.Services.AddSingleton<ComputeRunnerState>();
 builder.Services.AddHostedService<WorkerHeartbeatMonitor>();
 builder.Services.AddHostedService<LibraryScanHostedService>();
 builder.Services.AddHostedService<TranslationRunnerHostedService>();
+builder.Services.AddHostedService<AutoHideHostedService>();
 builder.Services.AddHostedService<ComputeJobDispatcher>();
 
 var app = builder.Build();
