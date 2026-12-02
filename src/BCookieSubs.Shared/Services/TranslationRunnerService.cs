@@ -328,16 +328,28 @@ public class TranslationRunnerService(
                         var durationMs = (long)(DateTime.UtcNow - startMs).TotalMilliseconds;
 
                         var parsed = Trcnk.ParseLLMResponse(content);
-                        var placeholderOk = !isAss || (parsed != null && parsed.Rows.All(r =>
+                        var modelRows = parsed?.Rows;
+                        if (isAss && modelRows != null)
+                        {
+                            // Repair the line-template copy failure before
+                            // validating; only surgical fixes get through.
+                            modelRows = modelRows.Select(r =>
+                                    sourceRowsById.TryGetValue(r.Id, out var src)
+                                        ? new ParsedChunkRow(r.Id, AssTextExtractor.RepairAssPlaceholders(src, r.Text))
+                                        : r)
+                                .ToList();
+                        }
+                        var placeholderOk = !isAss || (modelRows != null && modelRows.All(r =>
                             sourceRowsById.TryGetValue(r.Id, out var src) &&
                             AssTextExtractor.AssPlaceholdersIntact(src, r.Text)));
 
-                        if (parsed != null && Trcnk.ValidateChunkIntegrity(sourceRows, parsed.Rows) && placeholderOk)
+                        if (parsed != null && modelRows != null &&
+                            Trcnk.ValidateChunkIntegrity(sourceRows, modelRows) && placeholderOk)
                         {
                             var storedRows = isAss
-                                ? parsed.Rows.Select(r => new ParsedChunkRow(r.Id,
+                                ? modelRows.Select(r => new ParsedChunkRow(r.Id,
                                       AssTextExtractor.RestoreAssPlaceholders(r.Text, assRunsById.GetValueOrDefault(r.Id) ?? []))).ToList()
-                                : parsed.Rows;
+                                : modelRows;
 
                             var candidateId = await pipeline.CreateOrUpdateCandidateAsync(chunk.Id, model.Id,
                                 promptVersion.PromptId, promptVersion.Id,
@@ -345,7 +357,7 @@ public class TranslationRunnerService(
                                 validationPassed: true, SubtitleChunkCandidateStatus.Completed, durationMs, null, ct);
 
                             validCandidates.Add(new ValidCandidate(candidateId, model.Id,
-                                promptVersion.PromptId, promptVersion.Id, parsed.Rows));
+                                promptVersion.PromptId, promptVersion.Id, modelRows));
 
                             await promptRepo.CreateOrUpdatePromptStatAsync(promptVersion.PromptId, promptVersion.Id,
                                 model.Id, targetLang.Id, requestUp: false, failedUp: false, successUp: true, selectedUp: false, ct);

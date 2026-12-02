@@ -118,24 +118,37 @@ public class WorkerJobRepository(BCookieSubsDbContext db)
             .SetProperty(j => j.FinishedAt, DateTime.UtcNow)
             .SetProperty(j => j.UpdatedAt, DateTime.UtcNow), ct);
 
-    public Task<int> ReleaseExpiredLeasesAsync(DateTime cutoff, CancellationToken ct = default) =>
-        db.WorkerJobs
+    public async Task<int> ReleaseExpiredLeasesAsync(DateTime cutoff, CancellationToken ct = default)
+    {
+        // SetProperty value lambdas must stay translatable: no string.Format/interpolation.
+        var failed = await db.WorkerJobs
             .Where(j => j.Status == WorkerJobStatus.Running && j.LeaseExpiresAt != null && j.LeaseExpiresAt < cutoff)
+            .Where(j => j.RetryCount + 1 > j.MaxRetries)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(j => j.Status, j => j.RetryCount + 1 > j.MaxRetries
-                    ? WorkerJobStatus.Failed
-                    : WorkerJobStatus.Queued)
+                .SetProperty(j => j.Status, WorkerJobStatus.Failed)
                 .SetProperty(j => j.RetryCount, j => j.RetryCount + 1)
-                // The lease-expiry path is otherwise silent; record why the job died.
-                .SetProperty(j => j.ErrorCode, j => j.RetryCount + 1 > j.MaxRetries ? "lease_expired" : j.ErrorCode)
-                .SetProperty(j => j.ErrorMessage, j => j.RetryCount + 1 > j.MaxRetries
-                    ? $"Lease expired without any progress or result (attempt {j.RetryCount + 1})"
-                    : j.ErrorMessage)
+                .SetProperty(j => j.ErrorCode, "lease_expired")
+                .SetProperty(j => j.ErrorMessage, "Lease expired without any progress or result")
                 .SetProperty(j => j.ClaimedByWorkerId, (long?)null)
                 .SetProperty(j => j.ClaimedAt, (DateTime?)null)
                 .SetProperty(j => j.HeartbeatAt, (DateTime?)null)
                 .SetProperty(j => j.LeaseExpiresAt, (DateTime?)null)
                 .SetProperty(j => j.UpdatedAt, DateTime.UtcNow), ct);
+
+        var requeued = await db.WorkerJobs
+            .Where(j => j.Status == WorkerJobStatus.Running && j.LeaseExpiresAt != null && j.LeaseExpiresAt < cutoff)
+            .Where(j => j.RetryCount + 1 <= j.MaxRetries)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, WorkerJobStatus.Queued)
+                .SetProperty(j => j.RetryCount, j => j.RetryCount + 1)
+                .SetProperty(j => j.ClaimedByWorkerId, (long?)null)
+                .SetProperty(j => j.ClaimedAt, (DateTime?)null)
+                .SetProperty(j => j.HeartbeatAt, (DateTime?)null)
+                .SetProperty(j => j.LeaseExpiresAt, (DateTime?)null)
+                .SetProperty(j => j.UpdatedAt, DateTime.UtcNow), ct);
+
+        return failed + requeued;
+    }
 
     // Reported (non-abort) failure: retries remain → back to Queued with the
     // error recorded for the dashboard; otherwise Failed with the error kept.

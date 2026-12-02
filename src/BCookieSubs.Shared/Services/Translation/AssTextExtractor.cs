@@ -94,4 +94,52 @@ public static partial class AssTextExtractor
     // validation so good translations are not discarded over typography.
     public static string CanonicalizePlaceholderTokens(string text) =>
         PlaceholderVariantRegex.Replace(text, m => $"⟨AS{m.Groups[1].Value}⟩");
+
+    // Deterministic placeholder repair for the common template-copy failure:
+    // single-tag lines (e.g. {\an8} …) get a spurious closing token because
+    // neighboring lines carry balanced pairs. If the translated token list
+    // extends a correctly-ordered prefix of the source list, drop extras;
+    // if it ends within the source list, append the missing tail. Mid-line
+    // gaps or reordered tokens are left untouched (validation still fails).
+    public static string RepairAssPlaceholders(string source, string translated)
+    {
+        var src = PlaceholderGlobalRegex.Matches(source);
+        var dst = PlaceholderGlobalRegex.Matches(translated);
+        var srcTokens = src.Select(m => m.Value).ToList();
+        var dstTokens = dst.Select(m => m.Value).ToList();
+        if (srcTokens.Count == dstTokens.Count &&
+            !srcTokens.Where((t, i) => t != dstTokens[i]).Any())
+            return translated; // already intact
+
+        if (dstTokens.Count > srcTokens.Count)
+        {
+            // Extras after a matching prefix: remove those token substrings.
+            var prefixOk = !srcTokens.Where((t, i) => t != dstTokens[i]).Any();
+            if (prefixOk)
+            {
+                var builder = new System.Text.StringBuilder();
+                var last = 0;
+                for (var i = 0; i < dst.Count; i++)
+                {
+                    if (i >= srcTokens.Count)
+                    {
+                        builder.Append(translated, last, dst[i].Index - last);
+                        last = dst[i].Index + dst[i].Length;
+                    }
+                }
+                builder.Append(translated, last, translated.Length - last);
+                return builder.ToString();
+            }
+            return translated;
+        }
+
+        if (srcTokens.Count > dstTokens.Count)
+        {
+            // Missing tokens are accepted only as a clean suffix.
+            var prefixOk = !dstTokens.Where((t, i) => t != srcTokens[i]).Any();
+            return prefixOk ? translated + string.Join("", srcTokens.Skip(dstTokens.Count)) : translated;
+        }
+
+        return translated;
+    }
 }
