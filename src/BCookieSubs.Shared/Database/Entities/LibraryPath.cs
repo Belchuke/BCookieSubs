@@ -44,6 +44,9 @@ public class LibraryPath
     /// <summary>Anchor for custom-mode interval recurrence.</summary>
     public DateTime? ScanFirstStartAt { get; set; }
 
+    /// <summary>Set by the Refresh action; next scan runs in full-reconcile mode and consumes the flag.</summary>
+    public bool RefreshRequested { get; set; }
+
     // Scan performance statistics.
     public long? InitialScanDurationMs { get; set; }
     public int PostInitialScanCount { get; set; }

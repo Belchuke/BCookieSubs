@@ -125,6 +125,12 @@ public class LibraryPathRepository(BCookieSubsDbContext db)
         db.LibraryPaths.Where(lp => lp.Id == id).ExecuteUpdateAsync(s => s
             .SetProperty(lp => lp.State, LibraryPathState.Idle)
             .SetProperty(lp => lp.LastRunAt, (DateTime?)null)
+            .SetProperty(lp => lp.RefreshRequested, false)
+            .SetProperty(lp => lp.UpdatedAt, DateTime.UtcNow), ct);
+
+    public Task SetRefreshRequestedAsync(long id, bool requested, CancellationToken ct = default) =>
+        db.LibraryPaths.Where(lp => lp.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(lp => lp.RefreshRequested, requested)
             .SetProperty(lp => lp.UpdatedAt, DateTime.UtcNow), ct);
 
     public Task SetInitialScanCompletedAsync(long id, CancellationToken ct = default) =>

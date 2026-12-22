@@ -22,5 +22,5 @@ public class LibraryStatusBroadcaster(IHubContext<LibraryHub> hubContext)
     }
 
     private sealed record ScanEventPayload(
-        long LibraryPathId, string Name, string Phase, int Processed, int Total);
+        long LibraryPathId, string Name, string Phase, int Processed, int Total, bool Refresh = false);
 }

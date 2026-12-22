@@ -466,9 +466,13 @@
       (PERMS.canEditLibraryPath
         ? '<form method="POST" action="/library-paths/rescan/' +
           lp.id +
-          '" class="lpx-inline" onclick="event.stopPropagation()" title="Reset this library and re-run the scanner (use if a scan got stuck)">' +
+          '" class="lpx-inline" data-refresh-form="' +
+          lp.id +
+          '" onclick="event.stopPropagation()" title="Reconcile this library with the files that exist right now: removes deleted files, re-probes replaced ones, drops stale subtitle sources">' +
           csrfField() +
-          '<button type="submit" class="btn btn-sm btn-secondary">Rescan</button></form>'
+          '<button type="submit" class="btn btn-sm btn-secondary"' +
+          (lp.state === "scanning" ? " disabled" : "") +
+          ">Refresh</button></form>"
         : "") +
       '<form method="POST" action="/library-paths/delete/' +
       lp.id +
@@ -1466,13 +1470,27 @@
     var form = e.target
     if (!form || form.tagName !== "FORM") return
     var action = form.getAttribute("action") || ""
+    var refreshMatch = action.match(/\/library-paths\/rescan\/(\d+)$/)
+    if (refreshMatch) {
+      e.preventDefault()
+      var refreshLpId = refreshMatch[1]
+      lpAjaxPost(action, "", function (data) {
+        var btn = form.querySelector("button[type=submit]")
+        if (btn) btn.disabled = true
+        var badge = document.querySelector('[data-lp-state="' + refreshLpId + '"]')
+        if (badge) setBadge(badge, "scheduled", "badge-warning")
+        showLpToast("success", data.msg || "Refresh scheduled")
+      })
+      return
+    }
     var translateMatch = action.match(/\/library-paths\/item\/(\d+)\/(translate|readd)$/)
     if (translateMatch) {
       e.preventDefault()
       var itemId = translateMatch[1]
       var row = document.querySelector('[data-item-row="' + itemId + '"]')
       lpAjaxPost(action, "", function (data) {
-        if (row) {
+        var ok = data && data.success !== false
+        if (ok && row) {
           var badge = row.querySelector("[data-item-status]")
           if (badge) {
             badge.className = "badge badge-warning"
@@ -1483,7 +1501,7 @@
             if (fa.indexOf("/translate") !== -1 || fa.indexOf("/readd") !== -1) f.remove()
           })
         }
-        showLpToast("success", data.msg || "Queued")
+        showLpToast(ok ? "success" : "error", data.msg || (ok ? "Queued" : "Failed to queue"))
       })
       return
     }
@@ -1838,16 +1856,22 @@
         .build()
       conn.on("scanEvent", function (evt) {
         if (!evt || evt.libraryPathId == null) return
+        var active = evt.phase === "started" || evt.phase === "scanning"
         var el = document.querySelector('[data-lp-state="' + evt.libraryPathId + '"]')
         if (el) {
-          if (evt.phase === "started" || evt.phase === "scanning") {
-            setBadge(el, "scanning", "badge-warning")
+          if (active) {
+            setBadge(el, evt.refresh ? "refreshing" : "scanning", "badge-warning")
           } else if (evt.phase === "failed") {
             setBadge(el, "error", "badge-error")
           } else if (evt.phase === "done" || evt.phase === "aborted" || evt.phase === "completed") {
             setBadge(el, "idle", "badge-neutral")
           }
         }
+        document
+          .querySelectorAll('form[data-refresh-form="' + evt.libraryPathId + '"] button[type=submit]')
+          .forEach(function (b) {
+            b.disabled = active
+          })
         if (evt.phase === "done" || evt.phase === "completed" || evt.phase === "failed") {
           refreshChangedPaths("movie")
           refreshChangedPaths("series")

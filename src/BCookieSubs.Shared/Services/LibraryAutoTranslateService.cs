@@ -228,7 +228,15 @@ public class LibraryAutoTranslateService(
         }
 
         if (srtSource == null)
-            return new TranslateResult(false, "No SRT file found next to video file");
+        {
+            var why = sourceOverride is { Type: "embedded" }
+                ? $"Subtitle track extraction failed (track {sourceOverride.TrackId} of {item.Path})"
+                : "No SRT file found next to video file";
+            await LogAsync(LogLevelKind.Warning, "libraryScanner", itemId,
+                $"Prepare translation failed: {why}",
+                new { overrideType = sourceOverride?.Type, overrideTrack = sourceOverride?.TrackId }, ct);
+            return new TranslateResult(false, why);
+        }
 
         var config = await configRepo.GetAsync(ct);
         if (config == null) return new TranslateResult(false, "Configuration not found");
@@ -252,8 +260,11 @@ public class LibraryAutoTranslateService(
                 item.MediaItemId, item.Season, item.Episode, config.DefaultChunkSize,
                 targetLangIds, sourceLangIdOverride, associatedVideoPath, sourceOverride?.Fps, ct: ct, fs: fs);
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            await LogAsync(LogLevelKind.Error, "libraryScanner", itemId,
+                "Prepare translation failed with exception",
+                new { error = e.ToString() }, ct);
             return new TranslateResult(false, "Failed to queue translation");
         }
     }

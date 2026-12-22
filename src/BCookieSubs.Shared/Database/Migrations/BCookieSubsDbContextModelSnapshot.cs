@@ -551,6 +551,9 @@ namespace BCookieSubs.Shared.Database.Migrations
                     b.Property<long>("PostInitialScanTotalMs")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("RefreshRequested")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("ScanDayOfWeek")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -655,6 +658,12 @@ namespace BCookieSubs.Shared.Database.Migrations
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
+
+                    b.Property<long?>("FileMtimeMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("FileSize")
+                        .HasColumnType("bigint");
 
                     b.Property<bool>("IsExtra")
                         .HasColumnType("boolean");

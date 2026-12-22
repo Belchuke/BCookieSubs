@@ -292,6 +292,10 @@ public class MediaProbeService(
         if (ext == ".mkv")
         {
             var all = await mkvToolNix.ProbeSubtitleTracksAsync(videoPath, ct);
+            // A timed-out probe (loaded host) is transient; retry once before
+            // falling through to the looser ffprobe path.
+            if (all == null)
+                all = await mkvToolNix.ProbeSubtitleTracksAsync(videoPath, ct);
             if (all != null)
             {
                 var textTracks = all

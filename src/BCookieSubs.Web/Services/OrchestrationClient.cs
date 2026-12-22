@@ -83,26 +83,41 @@ public class OrchestrationClient(IOptions<OrchestrationOptions> options, ILogger
         LibraryAutoTranslateService.SubtitleSourceOverride? sourceOverride,
         string? sourceLanguageHint = null, CancellationToken ct = default)
     {
-        try
+        // The worker regularly runs at full duty (scan + translation); a single
+        // transient gRPC hiccup should not surface as "failed" to the user.
+        for (var attempt = 0; ; attempt++)
         {
-            var response = await Client.PrepareTranslationAsync(new PrepareTranslationRequest
+            try
             {
-                ItemId = itemId,
-                ResetStatus = resetStatus,
-                UserId = userId,
-                SourceOverrideJson = sourceOverride == null
-                    ? ""
-                    : JsonSerializer.Serialize(sourceOverride),
-                SourceLanguageHint = sourceLanguageHint ?? "",
-            }, headers: Headers, deadline: DateTime.UtcNow.AddSeconds(180), cancellationToken: ct);
-            return (response.Success, response.Msg);
-        }
-        catch (RpcException ex)
-        {
-            logger.LogWarning("Translate prep unavailable for item {ItemId}: {Status}", itemId, ex.Status.StatusCode);
-            return (false, "Worker unavailable — translation could not be queued");
+                var response = await Client.PrepareTranslationAsync(new PrepareTranslationRequest
+                {
+                    ItemId = itemId,
+                    ResetStatus = resetStatus,
+                    UserId = userId,
+                    SourceOverrideJson = sourceOverride == null
+                        ? ""
+                        : JsonSerializer.Serialize(sourceOverride),
+                    SourceLanguageHint = sourceLanguageHint ?? "",
+                }, headers: Headers, deadline: DateTime.UtcNow.AddSeconds(180), cancellationToken: ct);
+                return (response.Success, response.Msg);
+            }
+            catch (RpcException ex) when (attempt == 0 && IsTransient(ex))
+            {
+                logger.LogWarning("Translate prep unavailable for item {ItemId} ({Status}); retrying once",
+                    itemId, ex.Status.StatusCode);
+                try { await Task.Delay(TimeSpan.FromSeconds(3), ct); }
+                catch (OperationCanceledException) { }
+            }
+            catch (RpcException ex)
+            {
+                logger.LogWarning("Translate prep unavailable for item {ItemId}: {Status}", itemId, ex.Status.StatusCode);
+                return (false, "Worker unavailable — translation could not be queued");
+            }
         }
     }
+
+    private static bool IsTransient(RpcException ex) =>
+        ex.StatusCode is StatusCode.Unavailable or StatusCode.ResourceExhausted or StatusCode.Internal;
 
     public sealed record BatchItem(
         long ItemId, bool ResetStatus,
@@ -111,29 +126,38 @@ public class OrchestrationClient(IOptions<OrchestrationOptions> options, ILogger
     public async Task<List<(long ItemId, bool Success, string Msg)>> PrepareTranslationBatchAsync(
         long userId, List<BatchItem> items, CancellationToken ct = default)
     {
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            var request = new PrepareTranslationBatchRequest { UserId = userId };
-            foreach (var item in items)
+            try
             {
-                request.Items.Add(new PrepareTranslationBatchItem
+                var request = new PrepareTranslationBatchRequest { UserId = userId };
+                foreach (var item in items)
                 {
-                    ItemId = item.ItemId,
-                    ResetStatus = item.ResetStatus,
-                    SourceOverrideJson = item.SourceOverride == null
-                        ? ""
-                        : JsonSerializer.Serialize(item.SourceOverride),
-                    SourceLanguageHint = item.SourceLanguageHint ?? "",
-                });
+                    request.Items.Add(new PrepareTranslationBatchItem
+                    {
+                        ItemId = item.ItemId,
+                        ResetStatus = item.ResetStatus,
+                        SourceOverrideJson = item.SourceOverride == null
+                            ? ""
+                            : JsonSerializer.Serialize(item.SourceOverride),
+                        SourceLanguageHint = item.SourceLanguageHint ?? "",
+                    });
+                }
+                var response = await Client.PrepareTranslationBatchAsync(
+                    request, headers: Headers, deadline: DateTime.UtcNow.AddSeconds(600), cancellationToken: ct);
+                return response.Results.Select(r => (r.ItemId, r.Success, r.Msg)).ToList();
             }
-            var response = await Client.PrepareTranslationBatchAsync(
-                request, headers: Headers, deadline: DateTime.UtcNow.AddSeconds(600), cancellationToken: ct);
-            return response.Results.Select(r => (r.ItemId, r.Success, r.Msg)).ToList();
-        }
-        catch (RpcException ex)
-        {
-            logger.LogWarning("Batch translate prep unavailable: {Status}", ex.Status.StatusCode);
-            return items.Select(i => (i.ItemId, false, "Worker unavailable — translation could not be queued")).ToList();
+            catch (RpcException ex) when (attempt == 0 && ex.StatusCode == StatusCode.Unavailable)
+            {
+                logger.LogWarning("Batch translate prep unavailable ({Status}); retrying once", ex.Status.StatusCode);
+                try { await Task.Delay(TimeSpan.FromSeconds(3), ct); }
+                catch (OperationCanceledException) { }
+            }
+            catch (RpcException ex)
+            {
+                logger.LogWarning("Batch translate prep unavailable: {Status}", ex.Status.StatusCode);
+                return items.Select(i => (i.ItemId, false, "Worker unavailable — translation could not be queued")).ToList();
+            }
         }
     }
 

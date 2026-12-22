@@ -23,6 +23,11 @@ public class LibraryPathItem
     /// <summary>Filename used when exporting translated subtitles back to the library.</summary>
     public string ExtractFileName { get; set; } = "";
 
+    // Source fingerprint (size + mtime) of the underlying file at last scan;
+    // NULL = never stamped. A mismatch on rescan means the file was replaced.
+    public long? FileMtimeMs { get; set; }
+    public long? FileSize { get; set; }
+
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }

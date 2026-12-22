@@ -42,12 +42,27 @@ public class SubtitleTaskService(
             return new SubtitleTaskResult(false, "Could not parse subtitle file — file may be empty or malformed");
 
         var fileHash = Trcnk.GetFileHash(rawContent);
-        var existing = await db.Subtitles.FirstOrDefaultAsync(s => s.OriginalFileHash == fileHash && s.DeletedAt == null, ct);
+        // Cancelled subtitles are not valid dedupe targets: a library refresh
+        // may have invalidated their pending work, so re-requesting identical
+        // content must create fresh jobs.
+        var existing = await db.Subtitles.FirstOrDefaultAsync(
+            s => s.OriginalFileHash == fileHash && s.DeletedAt == null &&
+                 s.Status != SubtitleStatus.Cancelled, ct);
 
         if (existing != null)
         {
             var added = await AddMissingJobsAsync(existing, userId, orderedLangs, chunkSetting, season, episode, ct);
             if (added == null) return new SubtitleTaskResult(false, "Subtitle not found");
+            // Re-link identical content to the requesting library item (e.g. an
+            // episode re-added after deletion) so Requests/exports follow it.
+            // Attached-to-another-item rows are left alone.
+            if (libraryPathItemId != null && existing.LibraryPathItemId == null)
+            {
+                existing.LibraryPathItemId = libraryPathItemId;
+                if (existing.MediaItemId == null && mediaItemId != null)
+                    existing.MediaItemId = mediaItemId;
+                await db.SaveChangesAsync(ct);
+            }
             if (added.Count == 0)
                 return new SubtitleTaskResult(true, "Subtitle already exists with all requested target languages", existing.Id);
 

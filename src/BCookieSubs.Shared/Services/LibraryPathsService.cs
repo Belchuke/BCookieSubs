@@ -277,7 +277,7 @@ public class LibraryPathsService(
         return new(true, null);
     }
 
-    public async Task<LibraryOperationResult> RescanAsync(long actingUserId, long id, CancellationToken ct = default)
+    public async Task<LibraryOperationResult> RefreshAsync(long actingUserId, long id, CancellationToken ct = default)
     {
         if (!await HasPermissionAsync(actingUserId, EditPathPermission, ct))
             return new(false, "Permission denied");
@@ -286,11 +286,13 @@ public class LibraryPathsService(
         if (lp == null) return new(false, "Library path not found");
 
         var previousState = lp.State;
+        // Unsticks a stuck/error claim and makes the path due immediately.
         await libraryPaths.ResetForRescanAsync(id, ct);
+        await libraryPaths.SetRefreshRequestedAsync(id, true, ct);
 
         var actor = await users.GetAsync(actingUserId, ct);
-        await LogAsync(LogLevelKind.Info, "libraryPathRescan", "libraryPath", id,
-            $"Rescan requested for library path \"{lp.Name}\"",
+        await LogAsync(LogLevelKind.Info, "libraryPathRefresh", "libraryPath", id,
+            $"Refresh requested for library path \"{lp.Name}\" — will reconcile with the files currently on disk",
             new
             {
                 name = lp.Name,
@@ -298,7 +300,7 @@ public class LibraryPathsService(
                 requestedByUserId = actingUserId,
                 requestedByUsername = actor?.UserName,
             }, ct);
-        return new(true, "Rescan started");
+        return new(true, "Refresh scheduled");
     }
 
     public async Task<LibraryOperationResult> DeleteAsync(long actingUserId, long id, CancellationToken ct = default)

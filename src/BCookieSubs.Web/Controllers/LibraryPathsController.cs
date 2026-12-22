@@ -120,12 +120,12 @@ public class LibraryPathsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Rescan(long id)
     {
-        var result = await libraryPaths.RescanAsync(await CurrentUserIdAsync(), id);
+        var result = await libraryPaths.RefreshAsync(await CurrentUserIdAsync(), id);
         if (IsJsonRequest())
             return Json(new { success = result.Success, msg = result.Msg });
         if (!result.Success)
             return ToastError(result.Msg ?? "Failed");
-        return ToastSuccess(result.Msg ?? "Rescan scheduled");
+        return ToastSuccess(result.Msg ?? "Refresh scheduled");
     }
 
     [HttpPost("delete/{id:long}")]

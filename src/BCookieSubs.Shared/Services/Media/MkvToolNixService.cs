@@ -14,7 +14,9 @@ public record MkvSubtitleTrack(
 
 public class MkvToolNixService(ProcessRunnerService runner, ILogger<MkvToolNixService> logger)
 {
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
+    // mkvmerge -J on large mkvs over loaded bind mounts can take a while;
+    // a too-short timeout makes track probing flaky rather than failed.
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan TextExtractTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan VobSubExtractTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan PgsExtractTimeout = TimeSpan.FromSeconds(180);

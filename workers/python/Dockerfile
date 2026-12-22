@@ -9,7 +9,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir grpcio protobuf faster-whisper
+RUN pip install --no-cache-dir grpcio protobuf faster-whisper "av>=11,<17"
 
 COPY bcookiesubs_worker ./bcookiesubs_worker
 

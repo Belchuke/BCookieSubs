@@ -73,6 +73,19 @@ public class LibraryPathItemRepository(BCookieSubsDbContext db)
         await db.SaveChangesAsync(ct);
     }
 
+    public Task SetFileStampAsync(long id, long? fileMtimeMs, long? fileSize, CancellationToken ct = default) =>
+        db.LibraryPathItems.Where(i => i.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(i => i.FileMtimeMs, fileMtimeMs)
+            .SetProperty(i => i.FileSize, fileSize)
+            .SetProperty(i => i.UpdatedAt, DateTime.UtcNow), ct);
+
+    public Task<int> DeleteItemsAsync(long libraryPathId, List<long> ids, CancellationToken ct = default) =>
+        ids.Count == 0
+            ? Task.FromResult(0)
+            : db.LibraryPathItems
+                .Where(i => i.LibraryPathId == libraryPathId && ids.Contains(i.Id))
+                .ExecuteDeleteAsync(ct);
+
     public Task SetStatusAsync(long id, LibraryPathItemStatus status, CancellationToken ct = default) =>
         db.LibraryPathItems.Where(i => i.Id == id).ExecuteUpdateAsync(s => s
             .SetProperty(i => i.Status, status)

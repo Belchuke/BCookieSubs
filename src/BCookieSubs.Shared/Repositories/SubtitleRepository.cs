@@ -35,6 +35,22 @@ public class SubtitleRepository(BCookieSubsDbContext db)
     public Task<bool> HashExistsAsync(string originalFileHash, CancellationToken ct = default) =>
         db.Subtitles.AnyAsync(s => s.OriginalFileHash == originalFileHash && s.DeletedAt == null, ct);
 
+    // Library items still have live (non-deleted) subtitles attached.
+    public Task<List<Subtitle>> GetActiveByItemIdsAsync(List<long> itemIds, CancellationToken ct = default) =>
+        itemIds.Count == 0
+            ? Task.FromResult(new List<Subtitle>())
+            : db.Subtitles.AsNoTracking()
+                .Where(s => s.LibraryPathItemId != null && itemIds.Contains(s.LibraryPathItemId.Value) &&
+                            s.DeletedAt == null)
+                .ToListAsync(ct);
+
+    public Task DetachByIdsAsync(List<long> subtitleIds, CancellationToken ct = default) =>
+        subtitleIds.Count == 0
+            ? Task.CompletedTask
+            : db.Subtitles
+                .Where(s => subtitleIds.Contains(s.Id))
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.LibraryPathItemId, (long?)null), ct);
+
 
     public async Task<Subtitle?> GetNextWhisperSubtitleAsync(bool separateTask, CancellationToken ct = default)
     {

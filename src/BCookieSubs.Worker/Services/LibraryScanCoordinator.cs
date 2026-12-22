@@ -19,6 +19,8 @@ public class LibraryScanCoordinator(
     private static readonly TimeSpan RescanPollInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ProgressPublishInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RepeatedAbortBackoff = TimeSpan.FromSeconds(30);
+    private const int RepeatedAbortBackoffThreshold = 3;
 
     public async Task RunAsync(CancellationToken stoppingToken)
     {
@@ -138,6 +140,10 @@ public class LibraryScanCoordinator(
 
     private async Task ScanPathWithRestartAsync(long pathId, CancellationToken stoppingToken)
     {
+        // Bounded restart loop: a real rescan should retry quickly, but an
+        // abort-restart cycle that never completes must not spin at full duty.
+        var consecutiveAborts = 0;
+
         while (!stoppingToken.IsCancellationRequested)
         {
             LibraryPath? fresh;
@@ -149,22 +155,28 @@ public class LibraryScanCoordinator(
             if (fresh == null || !fresh.Enabled) return;
 
             var wasInitial = !fresh.InitialScanCompleted;
+            var wasRefresh = fresh.RefreshRequested;
 
             await using var scanScope = scopeFactory.CreateAsyncScope();
             var scanPaths = scanScope.ServiceProvider.GetRequiredService<LibraryPathRepository>();
             var logs = scanScope.ServiceProvider.GetRequiredService<ApplicationLogRepository>();
             if (!await scanPaths.TryClaimScanAsync(pathId, stoppingToken)) return;
+            if (wasRefresh)
+            {
+                // Consume the refresh flag so it does not re-trigger forever.
+                await scanPaths.SetRefreshRequestedAsync(pathId, false, stoppingToken);
+            }
 
             using var scanCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var watcher = WatchForRescanAsync(pathId, scanCts);
             var startedAt = DateTime.UtcNow;
-            PublishScanEvent(fresh, "started", 0, 0);
+            PublishScanEvent(fresh, "started", 0, 0, wasRefresh);
             var lastProgressUtc = DateTime.MinValue;
             Action<LibraryScannerService.LibraryScanProgress> onProgress = p =>
             {
                 if (p.Phase != "done" && DateTime.UtcNow - lastProgressUtc < ProgressPublishInterval) return;
                 lastProgressUtc = DateTime.UtcNow;
-                PublishScanEvent(p.LibraryPathId, p.Name, p.Phase, p.Processed, p.Total);
+                PublishScanEvent(p.LibraryPathId, p.Name, p.Phase, p.Processed, p.Total, wasRefresh);
             };
             var finalized = false;
             try
@@ -172,7 +184,7 @@ public class LibraryScanCoordinator(
                 try
                 {
                     var scanner = scanScope.ServiceProvider.GetRequiredService<LibraryScannerService>();
-                    await scanner.ScanAsync(fresh, scanCts.Token, onProgress);
+                    await scanner.ScanAsync(fresh, scanCts.Token, wasRefresh, onProgress);
                 }
                 catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
                 {
@@ -188,8 +200,17 @@ public class LibraryScanCoordinator(
                         Metadata = System.Text.Json.JsonSerializer.Serialize(new { name = fresh.Name, path = fresh.Path }),
                         CreatedAt = DateTime.UtcNow,
                     }, stoppingToken);
-                    PublishScanEvent(fresh, "aborted", 0, 0);
+                    PublishScanEvent(fresh, "aborted", 0, 0, wasRefresh);
                     await watcher;
+                    consecutiveAborts++;
+                    if (consecutiveAborts >= RepeatedAbortBackoffThreshold)
+                    {
+                        // Nothing keeps completing; stop giving the path full duty.
+                        logger.LogWarning(
+                            "Path {Name} aborted {Count} times in a row without completing — backing off {Seconds}s",
+                            fresh.Name, consecutiveAborts, RepeatedAbortBackoff.TotalSeconds);
+                        await Task.Delay(RepeatedAbortBackoff, stoppingToken);
+                    }
                     continue;
                 }
                 catch (OperationCanceledException)
@@ -212,7 +233,7 @@ public class LibraryScanCoordinator(
                         Metadata = System.Text.Json.JsonSerializer.Serialize(new { name = fresh.Name, path = fresh.Path }),
                         CreatedAt = DateTime.UtcNow,
                     }, stoppingToken);
-                    PublishScanEvent(fresh, "failed", 0, 0);
+                    PublishScanEvent(fresh, "failed", 0, 0, wasRefresh);
                     await watcher;
                     return;
                 }
@@ -221,7 +242,7 @@ public class LibraryScanCoordinator(
                 await watcher;
                 await scanPaths.SetStateAsync(pathId, LibraryPathState.Idle, CancellationToken.None);
                 finalized = true;
-                PublishScanEvent(fresh, "completed", 0, 0);
+                PublishScanEvent(fresh, "completed", 0, 0, wasRefresh);
                 try
                 {
                     await scanPaths.RecordScanDurationAsync(
@@ -232,6 +253,7 @@ public class LibraryScanCoordinator(
                 {
                     logger.LogWarning(ex, "Failed to record scan duration for path {Id}", pathId);
                 }
+                consecutiveAborts = 0;
                 return;
             }
             finally
@@ -260,7 +282,8 @@ public class LibraryScanCoordinator(
         }
     }
 
-    private void PublishScanEvent(long pathId, string name, string phase, int processed, int total)
+    private void PublishScanEvent(long pathId, string name, string phase, int processed, int total,
+        bool refresh = false)
     {
         eventBus.Publish(OrchestrationEventType.LibraryScan, 0, System.Text.Json.JsonSerializer.Serialize(new
         {
@@ -269,14 +292,15 @@ public class LibraryScanCoordinator(
             phase,
             processed,
             total,
+            refresh,
         }));
 
         if (phase is "completed" or "failed" or "aborted")
             dashboardEvents.LibraryRequestsChanged();
     }
 
-    private void PublishScanEvent(LibraryPath path, string phase, int processed, int total) =>
-        PublishScanEvent(path.Id, path.Name, phase, processed, total);
+    private void PublishScanEvent(LibraryPath path, string phase, int processed, int total, bool refresh = false) =>
+        PublishScanEvent(path.Id, path.Name, phase, processed, total, refresh);
 
     private async Task WatchForRescanAsync(long pathId, CancellationTokenSource scanCts)
     {
@@ -307,6 +331,9 @@ public class LibraryScanCoordinator(
                 var lp = await libraryPaths.GetAsync(pathId, scanCts.Token);
                 if (lp == null || lp.State != LibraryPathState.Scanning)
                 {
+                    logger.LogWarning(
+                        "Scan of path {PathId} cancelled — watcher observed state {State} ({Reason})",
+                        pathId, lp?.State.ToString() ?? "null", lp == null ? "row gone" : "not scanning");
                     await scanCts.CancelAsync();
                     return;
                 }

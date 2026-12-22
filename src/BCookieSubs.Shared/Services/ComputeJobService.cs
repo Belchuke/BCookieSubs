@@ -351,8 +351,9 @@ public class ComputeJobService(
         if (job == null) return;
 
         var lease = job.JobType == WhisperJobType ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(5);
-        await jobs.UpdateHeartbeatAsync(jobId, workerId, lease, ct);
-        await jobs.UpdateProgressAsync(jobId, workerId, progress, ct);
+        var renewed = await jobs.RenewOrClaimAsync(jobId, workerId, lease, ct);
+        if (renewed)
+            await jobs.UpdateProgressAsync(jobId, workerId, progress, ct);
 
         if (job.JobType == WhisperJobType && job.SubjectType == "subtitle" && job.SubjectId != null)
         {
@@ -390,6 +391,15 @@ public class ComputeJobService(
     {
         var job = await jobs.GetAsync(jobId, ct);
         if (job == null) return;
+
+        // A finished whisper result whose claim was reaped mid-run still
+        // counts: adopt the unclaimed row instead of discarding hours of work.
+        if (success && job.JobType == WhisperJobType && job.Status == WorkerJobStatus.Queued)
+        {
+            if (!await jobs.AdoptQueuedClaimAsync(jobId, workerId, ct)) return;
+            job = await jobs.GetAsync(jobId, ct);
+            if (job == null) return;
+        }
 
         // A reported (non-abort) OCR failure gets a bounded retry with backoff
         // instead of dying on the first engine error.

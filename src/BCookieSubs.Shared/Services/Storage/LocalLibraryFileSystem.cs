@@ -7,15 +7,9 @@ public sealed class LocalLibraryFileSystem : ILibraryFileSystem
     public async IAsyncEnumerable<LibraryDirEntry> EnumerateDirectoryEntriesAsync(
         string dir, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
-        string[] entries;
-        try
-        {
-            entries = Directory.GetFileSystemEntries(dir);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            yield break;
-        }
+        // Errors must propagate: a silently skipped subtree would make the
+        // scanner treat its files as missing and prune them.
+        string[] entries = Directory.GetFileSystemEntries(dir);
 
         foreach (var full in entries)
         {

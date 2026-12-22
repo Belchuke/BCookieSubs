@@ -88,6 +88,43 @@ public class WorkerJobRepository(BCookieSubsDbContext db)
                 .SetProperty(j => j.LeaseExpiresAt, DateTime.UtcNow + lease)
                 .SetProperty(j => j.UpdatedAt, DateTime.UtcNow), ct);
 
+    // Progress doubles as the job heartbeat, and re-adopts a job whose claim
+    // was reaped while the worker kept running (long transcription with a
+    // cold model cache): an unclaimed or same-worker row goes back to Running.
+    public async Task<bool> RenewOrClaimAsync(long id, long workerId, TimeSpan lease, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var rows = await db.WorkerJobs
+            .Where(j => j.Id == id &&
+                        (j.Status == WorkerJobStatus.Running || j.Status == WorkerJobStatus.Queued) &&
+                        (j.ClaimedByWorkerId == null || j.ClaimedByWorkerId == workerId))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, WorkerJobStatus.Running)
+                .SetProperty(j => j.ClaimedByWorkerId, workerId)
+                .SetProperty(j => j.ClaimedAt, now)
+                .SetProperty(j => j.HeartbeatAt, now)
+                .SetProperty(j => j.LeaseExpiresAt, now + lease)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+        return rows != 0;
+    }
+
+    // A finished result from a worker whose claim was reaped mid-run still
+    // counts: adopt the unclaimed row so the work is not discarded.
+    public async Task<bool> AdoptQueuedClaimAsync(long id, long workerId, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var rows = await db.WorkerJobs
+            .Where(j => j.Id == id && j.Status == WorkerJobStatus.Queued && j.ClaimedByWorkerId == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, WorkerJobStatus.Running)
+                .SetProperty(j => j.ClaimedByWorkerId, workerId)
+                .SetProperty(j => j.ClaimedAt, now)
+                .SetProperty(j => j.HeartbeatAt, now)
+                .SetProperty(j => j.NextRetryAt, (DateTime?)null)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+        return rows != 0;
+    }
+
     public Task UpdateProgressAsync(long id, long workerId, int progress, CancellationToken ct = default) =>
         db.WorkerJobs.Where(j => j.Id == id && j.ClaimedByWorkerId == workerId && j.Status == WorkerJobStatus.Running)
             .ExecuteUpdateAsync(s => s
@@ -100,6 +137,28 @@ public class WorkerJobRepository(BCookieSubsDbContext db)
             .Where(j => j.Id == id && j.ClaimedByWorkerId == workerId)
             .ExecuteDeleteAsync(ct);
         return rows != 0;
+    }
+
+    // Cancel queued (not yet claimed) jobs for the given subjects; running
+    // jobs are left alone — they finish or fail on their own lease cycle.
+    // Returns the cancelled jobs so callers can raise queue-changed events.
+    public async Task<List<WorkerJob>> CancelQueuedForSubjectsAsync(
+        string subjectType, List<long> subjectIds, CancellationToken ct = default)
+    {
+        if (subjectIds.Count == 0) return [];
+        var targets = await db.WorkerJobs.AsNoTracking()
+            .Where(j => j.SubjectType == subjectType && subjectIds.Contains(j.SubjectId ?? 0) &&
+                        j.Status == WorkerJobStatus.Queued)
+            .ToListAsync(ct);
+        if (targets.Count == 0) return [];
+        await db.WorkerJobs
+            .Where(j => targets.Select(t => t.Id).Contains(j.Id))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, WorkerJobStatus.Cancelled)
+                .SetProperty(j => j.ErrorMessage, (string?)"Cancelled: source no longer matches")
+                .SetProperty(j => j.FinishedAt, DateTime.UtcNow)
+                .SetProperty(j => j.UpdatedAt, DateTime.UtcNow), ct);
+        return targets;
     }
 
     public Task CompleteAsync(long id, string? result, CancellationToken ct = default) =>

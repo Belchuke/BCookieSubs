@@ -55,7 +55,13 @@ def run(payload: dict, progress, cancel_event) -> dict:
         last_end_ms = resume_ms
 
         offset = resume_ms
-        segments, info = model.transcribe(wav_path, task="transcribe", beam_size=5)
+        try:
+            segments, info = model.transcribe(wav_path, task="transcribe", beam_size=5)
+        except Exception as exc:
+            # transcribe() decodes the input via PyAV; a failing call here is a
+            # deterministic engine problem (e.g. unpinned av version drift), so
+            # surface it as a job error instead of an opaque crash.
+            raise EngineError(f"could not start transcription: {str(exc)[:300]}") from exc
         for segment in segments:
             if cancel_event.is_set():
                 _abort(_serialize_srt(entries), resume_ms + last_end_ms, len(entries))
@@ -98,7 +104,10 @@ def _load_model(model_name: str, use_cuda: bool, model_root: str):
         cached = _model_cache.get(key)
         if cached is not None:
             return cached
-    os.makedirs(model_root, exist_ok=True)
+    try:
+        os.makedirs(model_root, exist_ok=True)
+    except OSError as exc:
+        raise EngineError(f"model directory is not writable: {model_root} ({exc})", code="model_dir_unwritable")
     try:
         model = WhisperModel(model_name, device=device, download_root=model_root,
                              compute_type="float16" if device == "cuda" else "int8")

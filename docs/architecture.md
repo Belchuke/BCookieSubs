@@ -237,6 +237,35 @@ renders state. Flow: `subtitle` → one `subtitle_job` per target language → `
 - Whisper originals export as `IsWhisper` registry rows (transcript sources for the compute
   pipeline).
 
+## Library refresh (V12)
+
+Every library path card has a **Refresh** action (`canEditLibraryPath`). It flags the path
+(`library_paths.refresh_requested`), the scan coordinator claims the flag on the next tick and runs
+the scan in refresh mode; everything else about scheduling is unchanged. Normal (scheduled) scans
+stay increment-safe: they add/update items and prune only verified-missing files; the deep
+replace/reconcile checks only run on refresh:
+
+- **Safe pruning (both modes):** the tree is walked before anything is deleted, missing-item
+  checks are all performed first, and rows are deleted only after the whole check pass succeeded —
+  an SFTP outage or IO error aborts the scan without touching state. Unreadable local folders fail
+  the scan instead of silently pruning their files.
+- **Source fingerprint:** `library_path_items` stamps `file_mtime_ms`/`file_size` for every
+  discovered file. On refresh, a mismatch means the file behind the item was **replaced**: sources
+  are re-probed and logged `Media replaced`.
+- **Stale-work invalidation:** replaced media cancels queued/running pending work of the affected
+  item (translation jobs/chunks, whisper transcriptions incl. their queued compute jobs, queued OCR
+  compute jobs). Content-hash proof decides text sidecars (`.srt/.ass/.ssa`); image sidecars
+  (`.sub/.sup`) are only compared by presence. Completed output is never deleted — rows keep their
+  history and only detach from the item; auto-relink happens when identical content is re-requested
+  (cancelled rows are not dedupe targets).
+- **Deleted sidecars** are dropped from the source cache on refresh so Library Requests stops
+  offering them; `exported_subtitle_files` rows for vanished files are pruned the same way (kept
+  while the filesystem is unreachable).
+- **Library Requests / re-added files** follow automatically: a removed file's item row is deleted,
+  a re-added file (same path or identity) becomes a new item row, and translation requests use the
+  current fingerprint. SignalR events (`scanEvent`, LibraryRequests/Translation/Ocr/Whisper
+  changed) update the UI without polling.
+
 ## Translation pipeline notes
 
 The pipeline: candidates per model/prompt version, judge selection, per-chunk retries, chunk

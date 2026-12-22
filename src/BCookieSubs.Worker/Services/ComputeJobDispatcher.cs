@@ -27,6 +27,9 @@ public class ComputeJobDispatcher(
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan WhisperLease = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan OcrLease = TimeSpan.FromMinutes(10);
+    // Claiming precedes the first progress event by model cache/download plus
+    // audio extraction on long media, so the first whisper lease is wider.
+    private static readonly TimeSpan WhisperClaimLease = TimeSpan.FromMinutes(30);
 
     private long? _currentScheduleId;
 
@@ -157,7 +160,7 @@ public class ComputeJobDispatcher(
                 var jobType = cap == CapabilityNames.Whisper
                     ? ComputeJobService.WhisperJobType
                     : ComputeJobService.OcrJobType;
-                var lease = cap == CapabilityNames.Whisper ? WhisperLease : OcrLease;
+                var lease = cap == CapabilityNames.Whisper ? WhisperClaimLease : OcrLease;
 
                 WorkerJob? claimed;
                 try
